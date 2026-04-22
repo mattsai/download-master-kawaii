@@ -711,7 +711,13 @@ class DownloadAndroidApp(App):
         self._root.open_music_label = self._tr("open_music")
 
     def open_settings(self) -> None:
+        chip = get_color_from_hex("#7d90c7")
+        cream = get_color_from_hex("#fff3dc")
         content = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(12))
+        scroll = ScrollView(size_hint=(1, 1), do_scroll_x=False, bar_width=dp(4))
+        body = BoxLayout(orientation="vertical", spacing=dp(12), size_hint_y=None)
+        body.bind(minimum_height=lambda instance, value: setattr(instance, "height", value))
+        scroll.add_widget(body)
         language_title = Label(
             text=self._tr("settings_language_title"),
             size_hint_y=None,
@@ -722,7 +728,7 @@ class DownloadAndroidApp(App):
             valign="middle",
         )
         language_title.bind(size=lambda instance, value: setattr(instance, "text_size", value))
-        content.add_widget(language_title)
+        body.add_widget(language_title)
 
         choices = [
             ("auto", self._tr("language_choice_auto")),
@@ -730,7 +736,7 @@ class DownloadAndroidApp(App):
             ("en", self._tr("language_choice_en")),
         ]
 
-        popup = Popup(title=self._tr("settings_title"), content=content, size_hint=(0.92, 0.82))
+        popup = Popup(title=self._tr("settings_title"), content=content, size_hint=(0.94, 0.86))
 
         for preference, label in choices:
             button = Button(
@@ -742,51 +748,52 @@ class DownloadAndroidApp(App):
                 color=get_color_from_hex("#1f2b54"),
             )
             button.bind(on_release=lambda *_args, pref=preference: self._set_language_preference(pref, popup=popup))
-            content.add_widget(button)
+            body.add_widget(button)
 
-        about_title = Label(
+        about_title = Button(
             text=self._tr("settings_about_title"),
             size_hint_y=None,
-            height=dp(22),
+            height=dp(40),
             bold=True,
-            color=get_color_from_hex("#fff3dc"),
-            halign="left",
-            valign="middle",
+            color=cream,
+            background_normal="",
+            background_color=chip,
         )
         about_title.bind(size=lambda instance, value: setattr(instance, "text_size", value))
-        content.add_widget(about_title)
+        body.add_widget(about_title)
         about_hint = Label(
             text=self._tr("settings_about_hint"),
             size_hint_y=None,
             height=dp(18),
-            color=get_color_from_hex("#fff3dc"),
+            color=get_color_from_hex("#6b78a6"),
             halign="left",
             valign="middle",
             font_size="12sp",
         )
         about_hint.bind(size=lambda instance, value: setattr(instance, "text_size", value))
-        content.add_widget(about_hint)
-        content.add_widget(
+        body.add_widget(about_hint)
+        body.add_widget(
             self._build_settings_about_row(
                 "◎",
                 "#ff8ab5",
                 self._tr("settings_about_instagram", handle="narmer__kun"),
             )
         )
-        content.add_widget(
+        body.add_widget(
             self._build_settings_about_row(
                 "</>",
                 "#6f7ca5",
                 self._tr("settings_about_github", handle="mattsai"),
             )
         )
-        content.add_widget(
+        body.add_widget(
             self._build_settings_about_row(
                 "$",
                 "#ffb86a",
                 self._tr("settings_about_paypal", handle="@kenpachii"),
             )
         )
+        content.add_widget(scroll)
 
         close_button = Button(
             text=self._tr("settings_close"),
