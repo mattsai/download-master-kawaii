@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+INPUT_APK="${1:-${REPO_ROOT}/downloadvisualalt-debug.apk}"
+OUTPUT_APK="${2:-${REPO_ROOT}/downloadvisualalt-debug-fixed.apk}"
+WORK_ROOT="${REPO_ROOT}/apk_repack"
+PRIVATE_TREE="${WORK_ROOT}/private_tree"
+PATCH_DIR="${WORK_ROOT}/patch"
+MODIFIED_APK="${WORK_ROOT}/modified.apk"
+
+ZIPALIGN="$(find "${HOME}/.buildozer/android/platform/android-sdk" -path '*/build-tools/*/zipalign' | head -n 1)"
+APKSIGNER="$(find "${HOME}/.buildozer/android/platform/android-sdk" -path '*/build-tools/*/apksigner' | head -n 1)"
+DEBUG_KEYSTORE="${HOME}/.android/debug.keystore"
+HOSTPYTHON="$(find /home/alosorio/apk-build-download-python-visual/.buildozer -path '*hostpython3/native-build/python3' | head -n 1)"
+PYTHON_BIN="${HOSTPYTHON:-}"
+
+if [[ -z "${PYTHON_BIN}" ]]; then
+  if command -v python3.11 >/dev/null 2>&1; then
+    PYTHON_BIN="$(command -v python3.11)"
+  else
+    PYTHON_BIN="$(command -v python3)"
+  fi
+fi
+
+rm -rf "${WORK_ROOT}"
+trap 'rm -rf "${WORK_ROOT}"' EXIT
+mkdir -p "${PRIVATE_TREE}" "${PATCH_DIR}/assets"
+
+export REPO_ROOT INPUT_APK PRIVATE_TREE PATCH_DIR
+
+"${PYTHON_BIN}" - <<'PY'
+from pathlib import Path
+from datetime import datetime, timezone
+import io
+import os
+import py_compile
+import shutil
+import tarfile
+import zipfile
+
+repo = Path(os.environ["REPO_ROOT"])
+input_apk = Path(os.environ["INPUT_APK"])
+private_tree = Path(os.environ["PRIVATE_TREE"])
+patch_dir = Path(os.environ["PATCH_DIR"])
+
+with zipfile.ZipFile(input_apk) as source_zip:
+    private_bytes = source_zip.read("assets/private.tar")
+
+with tarfile.open(fileobj=io.BytesIO(private_bytes)) as private_tar:
+    private_tar.extractall(private_tree)
+
+for relative_path in [
+    "README_android.md",
+    "README_usage.md",
+    "history.json",
+    "requirements.txt",
+    "src/app_tmp.pyc",
+    "src/history.json",
+    "src/sess.txt",
+]:
+    target = private_tree / relative_path
+    if target.exists():
+        target.unlink()
+
+android_bins_source = repo / "android_bins"
+if android_bins_source.exists():
+    shutil.copytree(android_bins_source, private_tree / "android_bins", dirs_exist_ok=True)
+
+ui_assets_source = repo / "ui_assets"
+if ui_assets_source.exists():
+    shutil.copytree(ui_assets_source, private_tree / "ui_assets", dirs_exist_ok=True)
+
+for source_path, output_path in [
+    (repo / "main.py", private_tree / "main.pyc"),
+    (repo / "src" / "app.py", private_tree / "app.pyc"),
+    (repo / "src" / "android_app.py", private_tree / "android_app.pyc"),
+    (repo / "src" / "download_core.py", private_tree / "download_core.pyc"),
+    (repo / "src" / "i18n.py", private_tree / "i18n.pyc"),
+    (repo / "src" / "__init__.py", private_tree / "src" / "__init__.pyc"),
+    (repo / "src" / "app.py", private_tree / "src" / "app.pyc"),
+    (repo / "src" / "android_app.py", private_tree / "src" / "android_app.pyc"),
+    (repo / "src" / "download_core.py", private_tree / "src" / "download_core.pyc"),
+    (repo / "src" / "i18n.py", private_tree / "src" / "i18n.pyc"),
+]:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    py_compile.compile(str(source_path), cfile=str(output_path), doraise=True)
+
+# Force python-for-android to refresh the private tree on upgrade installs.
+(private_tree / "private.version").write_text(
+    datetime.now(timezone.utc).isoformat(),
+    encoding="utf-8",
+)
+
+with tarfile.open(patch_dir / "assets" / "private.tar", "w:gz") as rebuilt_tar:
+    for path in sorted(private_tree.rglob("*")):
+        rebuilt_tar.add(path, arcname=path.relative_to(private_tree).as_posix(), recursive=False)
+PY
+
+cp "${INPUT_APK}" "${MODIFIED_APK}"
+zip -q -d "${MODIFIED_APK}" \
+  "META-INF/*.RSA" \
+  "META-INF/*.SF" \
+  "META-INF/MANIFEST.MF" \
+  "META-INF/com/android/build/gradle/app-metadata.properties" >/dev/null || true
+pushd "${PATCH_DIR}" >/dev/null
+zip -q "${MODIFIED_APK}" "assets/private.tar"
+popd >/dev/null
+
+"${ZIPALIGN}" -f 4 "${MODIFIED_APK}" "${WORK_ROOT}/aligned.apk"
+"${APKSIGNER}" sign \
+  --ks "${DEBUG_KEYSTORE}" \
+  --ks-key-alias androiddebugkey \
+  --ks-pass pass:android \
+  --key-pass pass:android \
+  --out "${OUTPUT_APK}" \
+  "${WORK_ROOT}/aligned.apk"
+
+"${APKSIGNER}" verify --verbose --print-certs "${OUTPUT_APK}"
