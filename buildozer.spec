@@ -18,6 +18,7 @@ p4a.local_recipes = ./p4a_recipes
 
 orientation = portrait
 fullscreen = 0
+icon.filename = ui_assets/app_icon.png
 
 android.permissions = INTERNET
 android.accept_sdk_license = True

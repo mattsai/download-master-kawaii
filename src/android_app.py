@@ -19,7 +19,6 @@ from kivy.properties import BooleanProperty, StringProperty
 from kivy.utils import get_color_from_hex
 from kivy.uix.button import Button
 from kivy.uix.boxlayout import BoxLayout
-from kivy.uix.image import Image as KivyImage
 from kivy.uix.label import Label
 from kivy.uix.popup import Popup
 from kivy.uix.scrollview import ScrollView
@@ -731,7 +730,7 @@ class DownloadAndroidApp(App):
             ("en", self._tr("language_choice_en")),
         ]
 
-        popup = Popup(title=self._tr("settings_title"), content=content, size_hint=(0.92, 0.64))
+        popup = Popup(title=self._tr("settings_title"), content=content, size_hint=(0.92, 0.82))
 
         for preference, label in choices:
             button = Button(
@@ -750,12 +749,23 @@ class DownloadAndroidApp(App):
             size_hint_y=None,
             height=dp(22),
             bold=True,
-            color=get_color_from_hex("#1f2b54"),
+            color=get_color_from_hex("#fff3dc"),
             halign="left",
             valign="middle",
         )
         about_title.bind(size=lambda instance, value: setattr(instance, "text_size", value))
         content.add_widget(about_title)
+        about_hint = Label(
+            text=self._tr("settings_about_hint"),
+            size_hint_y=None,
+            height=dp(18),
+            color=get_color_from_hex("#fff3dc"),
+            halign="left",
+            valign="middle",
+            font_size="12sp",
+        )
+        about_hint.bind(size=lambda instance, value: setattr(instance, "text_size", value))
+        content.add_widget(about_hint)
         content.add_widget(
             self._build_settings_about_row(
                 "◎",
@@ -768,6 +778,13 @@ class DownloadAndroidApp(App):
                 "</>",
                 "#6f7ca5",
                 self._tr("settings_about_github", handle="mattsai"),
+            )
+        )
+        content.add_widget(
+            self._build_settings_about_row(
+                "$",
+                "#ffb86a",
+                self._tr("settings_about_paypal", handle="@kenpachii"),
             )
         )
 
@@ -784,43 +801,52 @@ class DownloadAndroidApp(App):
         popup.open()
 
     def _build_settings_about_row(self, first_arg: str, second_arg: str, label_text: str | None = None) -> BoxLayout:
-        row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(40), spacing=dp(8))
+        row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44), spacing=dp(8))
         if label_text is None:
             icon_name = first_arg
             resolved_label_text = second_arg
+            target_url = self._settings_link_for_icon(icon_name)
         else:
             placeholder = first_arg.strip()
             if placeholder == "</>":
                 icon_name = "github_icon.png"
+                target_url = "https://github.com/mattsai"
+            elif placeholder == "$":
+                icon_name = "paypal_icon.png"
+                target_url = "https://paypal.me/kenpachii"
             else:
                 icon_name = "instagram_icon.png"
+                target_url = "https://instagram.com/narmer__kun"
             resolved_label_text = label_text
 
         icon_path = self._ui_asset_path(icon_name)
-        if icon_path.exists():
-            badge = KivyImage(
-                source=str(icon_path),
-                size_hint=(None, None),
-                size=(dp(30), dp(30)),
-            )
-        else:
-            badge = Label(
-                text="?",
-                size_hint=(None, None),
-                size=(dp(30), dp(30)),
-                color=get_color_from_hex("#4f5f8b"),
-                bold=True,
-            )
+        cream = get_color_from_hex("#fff3dc")
+        chip = get_color_from_hex("#7d90c7")
+        badge = Button(
+            text="" if icon_path.exists() else "?",
+            size_hint=(None, None),
+            size=(dp(36), dp(36)),
+            background_normal=str(icon_path) if icon_path.exists() else "",
+            background_down=str(icon_path) if icon_path.exists() else "",
+            background_color=(1, 1, 1, 1) if icon_path.exists() else chip,
+            color=cream,
+            bold=True,
+            border=(0, 0, 0, 0),
+        )
+        badge.bind(on_release=lambda *_args, url=target_url, text=resolved_label_text: self._open_external_url(url, text))
 
-        label = Label(
+        label = Button(
             text=resolved_label_text,
-            color=get_color_from_hex("#4f5f8b"),
+            background_normal="",
+            background_color=chip,
+            color=cream,
             halign="left",
             valign="middle",
             shorten=True,
             shorten_from="right",
         )
         label.bind(size=lambda instance, value: setattr(instance, "text_size", value))
+        label.bind(on_release=lambda *_args, url=target_url, text=resolved_label_text: self._open_external_url(url, text))
 
         row.add_widget(badge)
         row.add_widget(label)
@@ -829,6 +855,39 @@ class DownloadAndroidApp(App):
     @staticmethod
     def _ui_asset_path(filename: str) -> Path:
         return ROOT / "ui_assets" / filename
+
+    @staticmethod
+    def _settings_link_for_icon(icon_name: str) -> str:
+        if icon_name == "github_icon.png":
+            return "https://github.com/mattsai"
+        if icon_name == "paypal_icon.png":
+            return "https://paypal.me/kenpachii"
+        return "https://instagram.com/narmer__kun"
+
+    def _open_external_url(self, url: str, label: str) -> bool:
+        try:
+            from jnius import autoclass
+
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            Intent = autoclass("android.content.Intent")
+            Uri = autoclass("android.net.Uri")
+
+            intent = Intent(Intent.ACTION_VIEW)
+            intent.setData(Uri.parse(url))
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            PythonActivity.mActivity.startActivity(intent)
+            self._set_status(
+                self._tr("link_opened", label=label),
+                stage_key="status_stage_saved",
+                hint=self._tr("status_hint_saved"),
+            )
+            return True
+        except Exception:
+            self._show_popup(
+                self._tr("link_open_failed_title"),
+                self._tr("link_open_failed_message", url=url),
+            )
+            return False
 
     def _set_language_preference(self, preference: str, *, popup: Popup | None = None) -> None:
         self._language_preference = preference

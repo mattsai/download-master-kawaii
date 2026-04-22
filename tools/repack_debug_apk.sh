@@ -72,6 +72,19 @@ ui_assets_source = repo / "ui_assets"
 if ui_assets_source.exists():
     shutil.copytree(ui_assets_source, private_tree / "ui_assets", dirs_exist_ok=True)
 
+for source_name, relative_path in [
+    ("launcher_mdpi.png", "res/drawable-mdpi-v4/ic_launcher.png"),
+    ("launcher_hdpi.png", "res/drawable-hdpi-v4/ic_launcher.png"),
+    ("launcher_xhdpi.png", "res/drawable-xhdpi-v4/ic_launcher.png"),
+    ("launcher_xxhdpi.png", "res/drawable-xxhdpi-v4/ic_launcher.png"),
+    ("launcher_mipmap.png", "res/mipmap/icon.png"),
+]:
+    source = repo / "ui_assets" / source_name
+    if source.exists():
+        target = patch_dir / relative_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+
 for source_path, output_path in [
     (repo / "main.py", private_tree / "main.pyc"),
     (repo / "src" / "app.py", private_tree / "app.pyc"),
@@ -103,9 +116,17 @@ zip -q -d "${MODIFIED_APK}" \
   "META-INF/*.RSA" \
   "META-INF/*.SF" \
   "META-INF/MANIFEST.MF" \
+  "res/drawable-mdpi-v4/ic_launcher.png" \
+  "res/drawable-hdpi-v4/ic_launcher.png" \
+  "res/drawable-xhdpi-v4/ic_launcher.png" \
+  "res/drawable-xxhdpi-v4/ic_launcher.png" \
+  "res/mipmap/icon.png" \
   "META-INF/com/android/build/gradle/app-metadata.properties" >/dev/null || true
 pushd "${PATCH_DIR}" >/dev/null
 zip -q "${MODIFIED_APK}" "assets/private.tar"
+if [[ -d "res" ]]; then
+  zip -q -r "${MODIFIED_APK}" "res"
+fi
 popd >/dev/null
 
 "${ZIPALIGN}" -f 4 "${MODIFIED_APK}" "${WORK_ROOT}/aligned.apk"

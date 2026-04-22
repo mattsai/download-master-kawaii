@@ -18,8 +18,11 @@ class I18NTests(unittest.TestCase):
         self.assertEqual(tr.t("language_choice_es"), "Español")
         self.assertEqual(tr.t("language_choice_en"), "English")
         self.assertEqual(tr.t("settings_about_title"), "About me")
+        self.assertEqual(tr.t("settings_about_hint"), "Toca cualquier icono o usuario para abrirlo.")
         self.assertEqual(tr.t("settings_about_instagram", handle="narmer__kun"), "Instagram: narmer__kun")
         self.assertEqual(tr.t("settings_about_github", handle="mattsai"), "GitHub: mattsai")
+        self.assertEqual(tr.t("settings_about_paypal", handle="@kenpachii"), "PayPal: @kenpachii")
+        self.assertEqual(tr.t("link_opened", label="GitHub"), "Abriendo GitHub.")
         self.assertNotIn("detectado", tr.t("language_choice_auto").lower())
         self.assertNotIn("detectado", tr.t("language_choice_es").lower())
 
