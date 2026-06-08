@@ -16,7 +16,7 @@ class DownloadCoreTests(unittest.TestCase):
 
     def test_best_selector_without_ffmpeg_uses_direct_download(self) -> None:
         selector = resolve_format_selector("Best", ffmpeg_available=False)
-        self.assertEqual(selector, "b[ext=mp4]/best[ext=mp4]/b/best")
+        self.assertEqual(selector, "b/best")
         self.assertNotIn("+ba", selector)
 
     def test_best_selector_with_ffmpeg_uses_mergeable_streams(self) -> None:
@@ -47,7 +47,7 @@ class DownloadCoreTests(unittest.TestCase):
                 selected_format="Audio only",
                 ffmpeg_location=None,
             )
-        self.assertEqual(options["format"], "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best")
+        self.assertEqual(options["format"], "bestaudio/best")
         self.assertNotIn("postprocessors", options)
         self.assertNotIn("merge_output_format", options)
 
@@ -58,7 +58,7 @@ class DownloadCoreTests(unittest.TestCase):
                 selected_format="Best",
                 ffmpeg_location=None,
             )
-        self.assertEqual(options["format"], "b[ext=mp4]/best[ext=mp4]/b/best")
+        self.assertEqual(options["format"], "b/best")
         self.assertNotIn("merge_output_format", options)
 
     def test_best_with_ffmpeg_requests_merge_output_format(self) -> None:
