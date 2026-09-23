@@ -13,33 +13,33 @@ DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 HISTORY_FILE = ROOT / "history.json"
 MAX_HISTORY = 500
-CONFIG_FILE = ROOT / "config.json"
-
-DEFAULT_CONFIG = {
-    "save_history": False,
-}
 
 FORMATS = {
-    # Use universal selectors that work for ANY site yt-dlp supports.
-    # No hardcoded ext=mp4 filters — those break on sites that serve
-    # webm, avi, or other containers. The merge step guarantees an MP4
-    # output when ffmpeg is available; otherwise we take the best single
-    # file the site offers natively.
+    # Prefer MP4 video + M4A audio because Android playback/sharing
+    # tends to be more reliable with those containers/codecs than WebM.
     "Best": {
-        "ffmpeg": "bv*+ba/b",
-        "direct": "b/best",
+        "ffmpeg": "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/best",
+        "direct": "b[ext=mp4]/best[ext=mp4]/b/best",
+    },
+    "Video <= 480p": {
+        "ffmpeg": "bv*[height<=480][ext=mp4]+ba[ext=m4a]/b[height<=480][ext=mp4]/b[height<=480]/best[height<=480]/best",
+        "direct": "b[height<=480][ext=mp4]/best[height<=480][ext=mp4]/b[height<=480]/best[height<=480]/b/best",
+    },
+    "Video <= 360p": {
+        "ffmpeg": "bv*[height<=360][ext=mp4]+ba[ext=m4a]/b[height<=360][ext=mp4]/b[height<=360]/best[height<=360]/best",
+        "direct": "b[height<=360][ext=mp4]/best[height<=360][ext=mp4]/b[height<=360]/best[height<=360]/b/best",
     },
     "Audio only": {
-        "ffmpeg": "ba/bestaudio/best",
-        "direct": "bestaudio/best",
+        "ffmpeg": "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best",
+        "direct": "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best",
     },
     "Audio only (.mp3)": {
         "ffmpeg": "bestaudio/best",
         "direct": None,
     },
     "Video <= 720p": {
-        "ffmpeg": "bv*[height<=720]+ba/b[height<=720]",
-        "direct": "b[height<=720]/best",
+        "ffmpeg": "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/b[height<=720]/best",
+        "direct": "b[height<=720][ext=mp4]/best[height<=720][ext=mp4]/b[height<=720]/best[height<=720]/b/best",
     },
 }
 
@@ -96,6 +96,36 @@ TIKTOK_FORMATS = {
             "b[height<=720][ext=mp4]/best[height<=720]/best"
         ),
     },
+    "Video <= 480p": {
+        "ffmpeg": (
+            "bv*[height<=480][format_id!^=download][ext=mp4]+ba[ext=m4a]/"
+            "b[height<=480][format_id!^=download][ext=mp4]/"
+            "bv*[height<=480][format_id!^=download]+ba/"
+            "b[height<=480][format_id!^=download]/"
+            "bv*[height<=480][ext=mp4]+ba[ext=m4a]/"
+            "b[height<=480][ext=mp4]/best[height<=480]/best"
+        ),
+        "direct": (
+            "b[height<=480][format_id!^=download][ext=mp4]/"
+            "b[height<=480][format_id!^=download]/"
+            "b[height<=480][ext=mp4]/best[height<=480]/best"
+        ),
+    },
+    "Video <= 360p": {
+        "ffmpeg": (
+            "bv*[height<=360][format_id!^=download][ext=mp4]+ba[ext=m4a]/"
+            "b[height<=360][format_id!^=download][ext=mp4]/"
+            "bv*[height<=360][format_id!^=download]+ba/"
+            "b[height<=360][format_id!^=download]/"
+            "bv*[height<=360][ext=mp4]+ba[ext=m4a]/"
+            "b[height<=360][ext=mp4]/best[height<=360]/best"
+        ),
+        "direct": (
+            "b[height<=360][format_id!^=download][ext=mp4]/"
+            "b[height<=360][format_id!^=download]/"
+            "b[height<=360][ext=mp4]/best[height<=360]/best"
+        ),
+    },
 }
 
 WATERMARK_FILTERS = {
@@ -105,6 +135,7 @@ WATERMARK_FILTERS = {
 }
 
 WATERMARK_CHOICES = ["Auto", "TikTok", "Instagram", "Facebook", "None"]
+VISIBLE_FORMAT_ORDER = ("Best", "Video <= 480p", "Video <= 360p")
 
 
 def get_available_formats(*, ffmpeg_available: bool) -> tuple[str, ...]:
@@ -113,6 +144,30 @@ def get_available_formats(*, ffmpeg_available: bool) -> tuple[str, ...]:
         if ffmpeg_available or selectors["direct"] is not None:
             available.append(label)
     return tuple(available)
+
+
+def get_visible_formats(*, ffmpeg_available: bool) -> tuple[str, ...]:
+    visible: list[str] = []
+    for label in VISIBLE_FORMAT_ORDER:
+        selectors = FORMATS[label]
+        if ffmpeg_available or selectors["direct"] is not None:
+            visible.append(label)
+    return tuple(visible)
+
+
+def publish_result_succeeded(result: dict | None) -> bool:
+    if not isinstance(result, dict):
+        return False
+    if "ok" in result:
+        return bool(result["ok"])
+    return bool(str(result.get("uri", "")).strip())
+
+
+def vault_item_succeeded(item: dict | None) -> bool:
+    if not isinstance(item, dict):
+        return False
+    path_value = str(item.get("path", "")).strip()
+    return bool(path_value) and Path(path_value).exists()
 
 
 def resolve_format_selector(
@@ -142,21 +197,6 @@ def load_history(history_file: Path = HISTORY_FILE) -> list[dict]:
 
 def save_history(history: list[dict], history_file: Path = HISTORY_FILE) -> None:
     history_file.write_text(json.dumps(history[-MAX_HISTORY:], indent=2), encoding="utf-8")
-
-
-def load_config() -> dict:
-    try:
-        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        return {**DEFAULT_CONFIG, **data}
-    except Exception:
-        return dict(DEFAULT_CONFIG)
-
-
-def save_config(config: dict) -> None:
-    try:
-        CONFIG_FILE.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
-    except Exception:
-        pass
 
 
 def normalize_url(url: str) -> str:
@@ -202,15 +242,18 @@ def build_yt_dlp_options(
     download_dir: Path,
     selected_format: str,
     platform: str | None = None,
+    format_selector_override: str | None = None,
     proxy_value: str | None = None,
     subtitles: bool = False,
     thumbnails: bool = False,
     watermark_filter_key: str | None = None,
     ffmpeg_location: Path | None = None,
+    prefer_mp4_merge: bool = True,
 ) -> dict:
     ffmpeg_available = ffmpeg_location is not None
     options: dict = {
-        "format": resolve_format_selector(
+        "format": format_selector_override
+        or resolve_format_selector(
             selected_format,
             ffmpeg_available=ffmpeg_available,
             platform=platform,
@@ -219,8 +262,10 @@ def build_yt_dlp_options(
         "noplaylist": True,
         "overwrites": False,
         "quiet": False,
-        "extractor_retries": 3,
-        "ignore_no_formats_error": True,
+        "socket_timeout": 25,
+        "retries": 3,
+        "fragment_retries": 3,
+        "extractor_retries": 2,
     }
     if proxy_value:
         options["proxy"] = proxy_value
@@ -243,7 +288,7 @@ def build_yt_dlp_options(
         }]
         return options
 
-    if selected_format != "Audio only" and ffmpeg_location:
+    if selected_format != "Audio only" and ffmpeg_location and prefer_mp4_merge:
         options["merge_output_format"] = "mp4"
 
     if watermark_filter_key and watermark_filter_key in WATERMARK_FILTERS:
@@ -255,38 +300,102 @@ def build_yt_dlp_options(
     return options
 
 
-PLATFORM_LABELS = {
-    "youtube.com": "YouTube",
-    "youtu.be": "YouTube",
-    "m.youtube.com": "YouTube",
-    "music.youtube.com": "YouTube Music",
-    "tiktok.com": "TikTok",
-    "vm.tiktok.com": "TikTok",
-    "vt.tiktok.com": "TikTok",
-    "instagram.com": "Instagram",
-    "facebook.com": "Facebook",
-    "fb.watch": "Facebook Watch",
-    "twitter.com": "X (Twitter)",
-    "x.com": "X (Twitter)",
-    "reddit.com": "Reddit",
-    "vimeo.com": "Vimeo",
-    "soundcloud.com": "SoundCloud",
-    "bandcamp.com": "Bandcamp",
-    "twitch.tv": "Twitch",
-    "dailymotion.com": "Dailymotion",
-    "rumble.com": "Rumble",
-    "odysee.com": "Odysee",
-    "bilibili.com": "Bilibili",
-    "tumblr.com": "Tumblr",
-}
+def build_download_attempts(
+    selected_format: str,
+    *,
+    ffmpeg_available: bool,
+    platform: str | None = None,
+) -> tuple[dict[str, object], ...]:
+    attempts: list[dict[str, object]] = []
+    video_fallback_chains = {
+        "Best": ("Best", "Video <= 720p", "Video <= 480p", "Video <= 360p"),
+        "Video <= 480p": ("Video <= 480p", "Video <= 360p"),
+        "Video <= 360p": ("Video <= 360p",),
+    }
+
+    def add_attempt(
+        attempt_format: str,
+        *,
+        attempt_ffmpeg_available: bool,
+        prefer_mp4_merge: bool,
+        is_fallback: bool,
+    ) -> None:
+        selector = resolve_format_selector(
+            attempt_format,
+            ffmpeg_available=attempt_ffmpeg_available,
+            platform=platform,
+        )
+        candidate = {
+            "selected_format": attempt_format,
+            "format_selector_override": selector,
+            "prefer_mp4_merge": prefer_mp4_merge,
+            "is_fallback": is_fallback,
+        }
+        for existing in attempts:
+            if (
+                existing["selected_format"] == candidate["selected_format"]
+                and existing["format_selector_override"] == candidate["format_selector_override"]
+                and bool(existing["prefer_mp4_merge"]) == bool(candidate["prefer_mp4_merge"])
+            ):
+                return
+        attempts.append(candidate)
+
+    add_attempt(
+        selected_format,
+        attempt_ffmpeg_available=ffmpeg_available,
+        prefer_mp4_merge=ffmpeg_available and selected_format != "Audio only",
+        is_fallback=False,
+    )
+
+    if selected_format == "Audio only (.mp3)":
+        add_attempt(
+            "Audio only",
+            attempt_ffmpeg_available=ffmpeg_available,
+            prefer_mp4_merge=False,
+            is_fallback=True,
+        )
+        return tuple(attempts)
+
+    if selected_format in video_fallback_chains:
+        direct_selected_selector = resolve_format_selector(
+            selected_format,
+            ffmpeg_available=False,
+            platform=platform,
+        )
+        first_attempt = attempts[0]
+        if (
+            first_attempt["format_selector_override"] != direct_selected_selector
+            or bool(first_attempt["prefer_mp4_merge"])
+        ):
+            add_attempt(
+                selected_format,
+                attempt_ffmpeg_available=False,
+                prefer_mp4_merge=False,
+                is_fallback=True,
+            )
+
+        for fallback_format in video_fallback_chains[selected_format][1:]:
+            add_attempt(
+                fallback_format,
+                attempt_ffmpeg_available=False,
+                prefer_mp4_merge=False,
+                is_fallback=True,
+            )
+
+    return tuple(attempts)
 
 
 def guess_platform(url: str) -> str:
     host = urlparse(url).netloc.lower()
-    for domain, label in PLATFORM_LABELS.items():
-        if domain in host:
-            return label
-    return "Universal"
+    if "tiktok" in host:
+        return "TikTok"
+    if "instagram" in host:
+        return "Instagram"
+    if "facebook" in host or "fb.watch" in host:
+        return "Facebook"
+    if "youtube" in host or "youtu.be" in host:
+        return "YouTube"
+    return "Unknown"
 
 
 def format_size(size: int | None) -> str:
@@ -307,47 +416,27 @@ def is_valid_url(url: str) -> bool:
 
 def detect_ffmpeg_location() -> Path | None:
     env_location = os.environ.get("FFMPEG_LOCATION")
+    candidates: list[Path] = []
     if env_location:
-        path = Path(env_location)
-        if path.exists():
-            return path.resolve()
+        candidates.append(Path(env_location))
 
     ffmpeg_path = shutil.which("ffmpeg")
     ffprobe_path = shutil.which("ffprobe")
     if ffmpeg_path and ffprobe_path:
-        location = Path(ffmpeg_path).resolve().parent
-        os.environ["FFMPEG_LOCATION"] = str(location)
-        return location
+        return Path(ffmpeg_path).resolve().parent
 
-    candidates: list[Path] = [
+    candidates.extend([
         Path(r"C:\ffmpeg\bin"),
         Path(r"C:\ffmpeg"),
-        Path(r"C:\tools\ffmpeg"),
-        Path(r"C:\Program Files\ffmpeg\bin"),
-    ]
-
-    local_appdata = os.environ.get("LOCALAPPDATA", "")
-    if local_appdata:
-        winget_root = Path(local_appdata) / "Microsoft" / "WinGet" / "Packages"
-        if winget_root.exists():
-            for pkg_dir in sorted(winget_root.iterdir(), reverse=True):
-                if pkg_dir.is_dir() and "FFmpeg" in pkg_dir.name:
-                    for bin_dir in pkg_dir.rglob("bin"):
-                        if bin_dir.is_dir():
-                            candidates.insert(0, bin_dir)
-                    candidates.insert(0, pkg_dir)
+    ])
 
     for candidate in candidates:
         candidate = candidate.expanduser()
-        if not candidate.exists():
-            continue
         if candidate.is_file():
             candidate = candidate.parent
         ffmpeg_bin = candidate / "ffmpeg.exe"
         ffprobe_bin = candidate / "ffprobe.exe"
         if ffmpeg_bin.exists() and ffprobe_bin.exists():
-            location = candidate.resolve()
-            os.environ["FFMPEG_LOCATION"] = str(location)
-            return location
+            return candidate.resolve()
 
     return None

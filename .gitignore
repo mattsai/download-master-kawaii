@@ -43,9 +43,15 @@ device_patch/
 
 /app_logcat_latest.txt
 /build.pid
+/build_variant.json
 /history.json
 /wsl_*.log
 /wsl_*.err
+
+/device_vault_index_*.json
+/uidump.xml
+/current_installed_bench_window.xml
+/build_vault.log
 
 /src/history.json
 /src/patch.diff

@@ -13,12 +13,17 @@ MODIFIED_APK="${WORK_ROOT}/modified.apk"
 ZIPALIGN="$(find "${HOME}/.buildozer/android/platform/android-sdk" -path '*/build-tools/*/zipalign' | head -n 1)"
 APKSIGNER="$(find "${HOME}/.buildozer/android/platform/android-sdk" -path '*/build-tools/*/apksigner' | head -n 1)"
 DEBUG_KEYSTORE="${HOME}/.android/debug.keystore"
-HOSTPYTHON="$(find /home/alosorio/apk-build-download-python-visual/.buildozer -path '*hostpython3/native-build/python3' | head -n 1)"
-PYTHON_BIN="${HOSTPYTHON:-}"
+HOSTPYTHON="$(find /home/alosorio/apk-build-download-python-visual/.buildozer \
+  -path '*hostpython3/native-build/root/usr/local/bin/python3' \
+  -type f | head -n 1)"
 
-if [[ -z "${PYTHON_BIN}" ]]; then
-  if command -v python3.11 >/dev/null 2>&1; then
+if [[ -z "${PYTHON_BIN:-}" ]]; then
+  if [[ -n "${HOSTPYTHON}" ]]; then
+    PYTHON_BIN="${HOSTPYTHON}"
+  elif command -v python3.11 >/dev/null 2>&1; then
     PYTHON_BIN="$(command -v python3.11)"
+  elif [[ -x "/mnt/c/Users/Alvaro Narmer/AppData/Local/Programs/Python/Python311/python.exe" ]]; then
+    PYTHON_BIN="/mnt/c/Users/Alvaro Narmer/AppData/Local/Programs/Python/Python311/python.exe"
   else
     PYTHON_BIN="$(command -v python3)"
   fi
@@ -29,6 +34,9 @@ trap 'rm -rf "${WORK_ROOT}"' EXIT
 mkdir -p "${PRIVATE_TREE}" "${PATCH_DIR}/assets"
 
 export REPO_ROOT INPUT_APK PRIVATE_TREE PATCH_DIR
+if [[ "${PYTHON_BIN}" == /mnt/c/* ]]; then
+  export WSLENV="REPO_ROOT/p:INPUT_APK/p:PRIVATE_TREE/p:PATCH_DIR/p:${WSLENV:-}"
+fi
 
 "${PYTHON_BIN}" - <<'PY'
 from pathlib import Path
@@ -87,18 +95,30 @@ for source_name, relative_path in [
 
 for source_path, output_path in [
     (repo / "main.py", private_tree / "main.pyc"),
+    (repo / "src" / "build_variant.py", private_tree / "build_variant.pyc"),
     (repo / "src" / "app.py", private_tree / "app.pyc"),
     (repo / "src" / "android_app.py", private_tree / "android_app.pyc"),
     (repo / "src" / "download_core.py", private_tree / "download_core.pyc"),
     (repo / "src" / "i18n.py", private_tree / "i18n.pyc"),
+    (repo / "src" / "vault_index.py", private_tree / "vault_index.pyc"),
+    (repo / "src" / "vault_crypto.py", private_tree / "vault_crypto.pyc"),
+    (repo / "src" / "vault_streaming.py", private_tree / "vault_streaming.pyc"),
     (repo / "src" / "__init__.py", private_tree / "src" / "__init__.pyc"),
+    (repo / "src" / "build_variant.py", private_tree / "src" / "build_variant.pyc"),
     (repo / "src" / "app.py", private_tree / "src" / "app.pyc"),
     (repo / "src" / "android_app.py", private_tree / "src" / "android_app.pyc"),
     (repo / "src" / "download_core.py", private_tree / "src" / "download_core.pyc"),
     (repo / "src" / "i18n.py", private_tree / "src" / "i18n.pyc"),
+    (repo / "src" / "vault_index.py", private_tree / "src" / "vault_index.pyc"),
+    (repo / "src" / "vault_crypto.py", private_tree / "src" / "vault_crypto.pyc"),
+    (repo / "src" / "vault_streaming.py", private_tree / "src" / "vault_streaming.pyc"),
 ]:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     py_compile.compile(str(source_path), cfile=str(output_path), doraise=True)
+
+variant_config = repo / "build_variant.json"
+if variant_config.exists():
+    shutil.copy2(variant_config, private_tree / "build_variant.json")
 
 # Force python-for-android to refresh the private tree on upgrade installs.
 (private_tree / "private.version").write_text(
@@ -129,7 +149,7 @@ if [[ -d "res" ]]; then
 fi
 popd >/dev/null
 
-"${ZIPALIGN}" -f 4 "${MODIFIED_APK}" "${WORK_ROOT}/aligned.apk"
+"${ZIPALIGN}" -P 16 -f -v 4 "${MODIFIED_APK}" "${WORK_ROOT}/aligned.apk"
 "${APKSIGNER}" sign \
   --ks "${DEBUG_KEYSTORE}" \
   --ks-key-alias androiddebugkey \
