@@ -21,6 +21,11 @@ python main.py
 donde guardará los videos.
 - La ventana desktop usa ahora el branding `Narmer__kun-downloader`.
 
+## Descarga en un paso
+- Pega un enlace y pulsa **Download now** para resolverlo y comenzar la descarga sin pasar primero por la cola.
+- Para varias URL o para preparar una tanda, usa **Add to queue**; luego pulsa **Download** para iniciar los elementos pendientes.
+- Al descargar directamente una playlist, se agregan todos sus elementos automáticamente.
+
 ## Proxies
 - Panel “Proxy (optional)” permite añadir o limpiar un proxy mientras la app está corriendo.
 - También puedes usar variables de entorno antes de lanzar la app:

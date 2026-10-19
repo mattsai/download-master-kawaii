@@ -74,7 +74,44 @@ public class VaultContentProvider extends ContentProvider {
         Uri uri = Uri.parse(uriValue);
         List<String> segments = uri.getPathSegments();
         if (segments.size() >= 2 && "vault".equals(segments.get(0))) {
-            ENTRIES.remove(segments.get(1));
+            retire(ENTRIES.remove(segments.get(1)));
+        }
+    }
+
+    /** Lock path: no new opens; readers still held by a player close on release. */
+    public static void revokeAll() {
+        for (String token : ENTRIES.keySet()) {
+            retire(ENTRIES.remove(token));
+        }
+    }
+
+    /** Number of proxy descriptors a player currently holds open. */
+    public static int activeStreams() {
+        int open = 0;
+        for (VaultEntry entry : ENTRIES.values()) {
+            open += entry.openCount;
+        }
+        return open;
+    }
+
+    /** Wall-clock ms of the most recent open/read on any entry, 0 if none. */
+    public static long lastActivityMs() {
+        long last = 0L;
+        for (VaultEntry entry : ENTRIES.values()) {
+            last = Math.max(last, entry.lastAccessMs);
+        }
+        return last;
+    }
+
+    private static void retire(VaultEntry entry) {
+        if (entry == null) {
+            return;
+        }
+        synchronized (entry) {
+            entry.revoked = true;
+            if (entry.openCount == 0) {
+                entry.close();
+            }
         }
     }
 
@@ -135,6 +172,9 @@ public class VaultContentProvider extends ContentProvider {
                     ParcelFileDescriptor.MODE_READ_ONLY,
                     new VaultProxyCallback(entry),
                     ensureHandler());
+            synchronized (entry) {
+                entry.openCount += 1;
+            }
             entry.openedAtNs = SystemClock.elapsedRealtimeNanos();
             recordBenchmark(
                     "event=openFile"
@@ -206,9 +246,11 @@ public class VaultContentProvider extends ContentProvider {
     private static void cleanupExpired() {
         long now = System.currentTimeMillis();
         for (Map.Entry<String, VaultEntry> item : ENTRIES.entrySet()) {
-            if (now - item.getValue().lastAccessMs > item.getValue().ttlMs) {
-                ENTRIES.remove(item.getKey());
-                item.getValue().close();
+            VaultEntry entry = item.getValue();
+            // Never expire an entry a player still holds open: closing its
+            // reader mid-playback is what made external videos die with EIO.
+            if (entry.openCount == 0 && now - entry.lastAccessMs > entry.ttlMs) {
+                retire(ENTRIES.remove(item.getKey()));
             }
         }
     }
@@ -222,6 +264,8 @@ public class VaultContentProvider extends ContentProvider {
         final long registeredAtNs;
         final long readerOpenMs;
         volatile long openedAtNs;
+        volatile int openCount;
+        boolean revoked;
         int readCalls;
         long bytesRead;
         boolean firstReadLogged;
@@ -261,6 +305,7 @@ public class VaultContentProvider extends ContentProvider {
             try {
                 int read = entry.reader.read(offset, size, data);
                 long readMs = elapsedMs(startedNs);
+                entry.lastAccessMs = System.currentTimeMillis();
                 synchronized (entry) {
                     entry.readCalls += 1;
                     entry.bytesRead += Math.max(0, read);
@@ -286,6 +331,11 @@ public class VaultContentProvider extends ContentProvider {
         @Override
         public void onRelease() {
             synchronized (entry) {
+                entry.openCount = Math.max(0, entry.openCount - 1);
+                entry.lastAccessMs = System.currentTimeMillis();
+                if (entry.revoked && entry.openCount == 0) {
+                    entry.close();
+                }
                 recordBenchmark(
                         "event=release"
                                 + " read_calls=" + entry.readCalls

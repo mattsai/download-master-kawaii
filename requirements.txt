@@ -1,2 +1,5 @@
-﻿yt-dlp>=2024.7.16
-pycryptodomex>=3.19.0
+﻿# default = pycryptodomex (fast AES for HLS), yt-dlp-ejs (YouTube JS challenges), brotli, websockets...
+# curl-cffi = browser impersonation, the Cloudflare retry in download_core._fetch_page (playmogo/dood)
+yt-dlp[default,curl-cffi]>=2024.7.16
+playwright>=1.40  # desktop only: real-browser fallback for unsupported sites
+requests[socks]>=2.31.0  # SOCKS5 remote-DNS routing for .onion downloads

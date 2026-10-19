@@ -57,3 +57,13 @@ device_patch/
 /src/patch.diff
 /src/temp_patch.diff
 /src/sess.txt
+
+# assisted-browser (leecher mode) profile: logins/cookies, never commit
+leech_profile/
+leech_manual_profile/
+.tor_data/
+.tor_socks_data/
+/app.log
+
+# NopeCHA extension clone: its own local git repo, kept for reference only
+/vendor/nopecha/

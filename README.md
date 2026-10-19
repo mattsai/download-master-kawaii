@@ -28,6 +28,24 @@ Desktop downloader with a separate Android/Kivy path for APK packaging.
 - Cached `python-for-android` sources are patched before the build so both the regular linker path and the `ndk-build` SDL2 or sqlite3 path emit 16 KB aligned native libraries.
 - Verification tooling was added so the built APK can be checked locally before any device install.
 - A two-pass Android build script now stages the compiled `ffmpeg` binaries back into `android_bins/` and repackages the APK automatically.
+- Direct media links (`.mp4`, `.webm`, `.m4a`, …) on the desktop now go through a dedicated resumable downloader instead of yt-dlp plus a binary-sniffing fallback, so they no longer end in a generic network error.
+- That downloader probes size and range support, resumes a `.part` file, retries dropped connections, and works through hosts that cap each individual HTTP request.
+- When a host only serves part of the file, the readable prefix is kept, the status is reported as `Partial`, and the message says how many bytes arrived out of the total. Links that cap the response at zero bytes, and links the server refuses, say so instead of failing silently.
+- Download names are now capped in bytes (`%(title).150B [%(id).40B]`), because a direct media URL made yt-dlp use the whole signed query string as the id and push paths past the Windows length limit.
+
+## Links yt-dlp does not support
+
+When every yt-dlp attempt fails, the app keeps going, cheapest step first:
+
+1. **Share-link APIs**: Pixeldrain (`/u/<id>`) and Gofile (`/d/<id>`) links become direct file downloads. If Gofile starts answering `error-notPremium`, it has rotated its signing salt: set `GOFILE_WT_SALT` to the new value from `gofile.io/dist/js/wt.obf.js`.
+2. **Debrid (optional)**: if you have a token, file-locker links are unlocked at premium speed. Services are tried in this order until one works: Real-Debrid, AllDebrid, Premiumize, Debrid-Link. Set tokens in `config.json`:
+   ```json
+   {"save_history": false, "debrid": {"alldebrid": "YOUR_KEY", "debrid_link": "YOUR_KEY"}}
+   ```
+   or set `REAL_DEBRID_TOKEN`, `ALLDEBRID_TOKEN`, `PREMIUMIZE_TOKEN` or `DEBRID_LINK_TOKEN`. This also works on Android.
+3. **Player decoders**: Streamtape, VOE, Mixdrop, Mediafire and MACCMS/dplayer sites are recognised by their player code, not their domain, so new mirror domains work without an update. `atob()`-obfuscated pages and packed jwplayer configs are decoded first.
+4. **Page sniffing**: meta tags, `<video>`/`<source>`, iframes (followed up to 3 hops), relative player sources, DoodStream `pass_md5`.
+5. **Real browser (desktop)**: the page is opened in headless Chromium, or the Edge built into Windows, via Playwright. The catcher presses play and keeps the media requests the player makes. The page's own media ranks above third-party (ad) streams. It is skipped on Android and when Playwright is not installed.
 
 ## What was validated
 
@@ -42,6 +60,7 @@ Desktop downloader with a separate Android/Kivy path for APK packaging.
 - Earlier device validation confirmed download export in `/storage/emulated/0/Download/DownloadVisual`
 - Earlier device validation confirmed audio export in `/storage/emulated/0/Music/DownloadVisual` and indexing by `content://media/external/audio/media`
 - Final on-device MP3 validation is still pending the phone being visible to `adb` again
+- `tests/test_direct_download.py` covers the direct downloader against a local HTTP server: full transfer, per-request caps, a hard cap, a connection cut mid-body, resume, existing files, zero-byte links, and refused links
 
 ## Build notes
 
@@ -63,3 +82,18 @@ The APK is ready for on-device install and final MP3 validation once `adb` sees 
 If `adb` port `5037` is busy on this machine, use `ADB_SERVER_PORT=5038` with `C:\platform-tools\adb.exe`.
 
 See `README_android.md` for the Android build workflow and `README_usage.md` for desktop usage.
+
+## Leecher mode (file lockers)
+
+Links to ddownload, daofile, tezfiles/k2s, rapidgator, nitroflare, katfile, 1fichier and similar hosts (`FILE_LOCKER_DOMAINS` in `src/host_resolvers.py`) take their own route:
+
+You don't need a key or an account. Without a key, the app uses the host's free download.
+
+1. **Debrid first**: only if you set a token (see above). Without a token, this step sends no requests.
+2. **Otherwise the host's own free download, done by you**:
+   - **Desktop**: a browser window opens on the link and the queue shows `Leeching: finish in browser`. Do the host's free steps (countdown, captcha, "slow download"). The first file the browser receives is saved to your downloads folder. Ad installers (`.exe`, `.msi`, `.apk`, …) that the page pushes are ignored. The window keeps its own profile in `leech_profile/`, so if you log in to a host once (a free account or your own premium one), it stays logged in. Closing the window cancels the download.
+   - **Android** (no Playwright there): the link opens in the phone's browser and the queue shows `In browser`. Do the free steps there. The browser saves the file to the phone's Downloads folder, not to the app's library.
+   - Page sniffing is skipped for these hosts, because the file never appears on the page itself.
+
+Captchas are never solved automatically, and premium-only files are not unlocked without a paid account.
+

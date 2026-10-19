@@ -23,7 +23,8 @@ from kivy.graphics import Color, RoundedRectangle
 from kivy.lang import Builder
 from kivy.metrics import dp
 from kivy.properties import BooleanProperty, ListProperty, StringProperty
-from kivy.utils import get_color_from_hex
+from kivy.lang import global_idmap
+from kivy.utils import get_color_from_hex as _kivy_color_from_hex
 from kivy.core.audio import SoundLoader
 from kivy.uix.button import Button
 from kivy.uix.boxlayout import BoxLayout
@@ -41,16 +42,21 @@ try:
     from download_core import (
         MAX_HISTORY,
         build_download_attempts,
+        download_from_page,
         build_yt_dlp_options,
         detect_ffmpeg_location,
+        extract_url,
+        extract_urls,
         format_size,
         get_visible_formats,
         guess_platform,
+        is_file_locker,
         is_valid_url,
         load_history,
         normalize_url,
         publish_result_succeeded,
         save_history,
+        should_try_next_attempt,
         vault_item_succeeded,
     )
     from i18n import Localizer
@@ -75,16 +81,21 @@ except ImportError:
     from src.download_core import (
         MAX_HISTORY,
         build_download_attempts,
+        download_from_page,
         build_yt_dlp_options,
         detect_ffmpeg_location,
+        extract_url,
+        extract_urls,
         format_size,
         get_visible_formats,
         guess_platform,
+        is_file_locker,
         is_valid_url,
         load_history,
         normalize_url,
         publish_result_succeeded,
         save_history,
+        should_try_next_attempt,
         vault_item_succeeded,
     )
     from src.i18n import Localizer
@@ -133,6 +144,41 @@ VAULT_STREAM_TOKEN_TTL_SECONDS = 30 * 60
 VAULT_STREAM_MAX_TOKENS = 4
 VAULT_NATIVE_PROVIDER_MIN_API = 26
 VAULT_STREAM_PROBE_TIMEOUT_SECONDS = 3.0
+
+
+# Themes remap the base palette hex literals used throughout the UI. Unlisted
+# colors (white, cream, danger red, green, orange) stay the same in every theme.
+THEMES: dict[str, dict[str, str]] = {
+    "cherry_blossom": {
+        "#f7f4ff": "#fff0f5", "#d7e7ff": "#ffd6e7", "#1f2b54": "#5a2a43", "#4f5f8b": "#8a4a6b",
+        "#6f7ca5": "#b06a8f", "#7d88ab": "#b5809c", "#6e7ca4": "#ad6b8e", "#8b95b8": "#c495ad",
+        "#55658f": "#8f5174", "#eef2ff": "#ffe8f1", "#e9eeff": "#ffe3ee", "#f6f7ff": "#fff5f9",
+        "#f7f8ff": "#fff6fa", "#f5f6fb": "#fbf3f6", "#cfd8ff": "#ffc4dc", "#cdd9ff": "#ffc8de",
+        "#3152ae": "#c2477f", "#2a3d78": "#8e2f5d", "#243467": "#6b2449", "#26355f": "#5c2340",
+        "#4d68f7": "#f0609e", "#4f6ef7": "#f0609e", "#aeb8e2": "#f3b6cf", "#9ca5c5": "#c9a0b4",
+        "#7d90c7": "#d77fa8", "#ff8ab5": "#ff8fc7", "#10182e": "#2a1020",
+    },
+    "blue_sky": {
+        "#f7f4ff": "#f0f8ff", "#d7e7ff": "#cde8ff", "#1f2b54": "#163a5f", "#4f5f8b": "#3f6f99",
+        "#6f7ca5": "#5b8fbf", "#7d88ab": "#7499bd", "#6e7ca4": "#5f8db8", "#8b95b8": "#8fb0cf",
+        "#55658f": "#47769f", "#eef2ff": "#e6f3ff", "#e9eeff": "#e1f0ff", "#f6f7ff": "#f3f9ff",
+        "#f7f8ff": "#f4faff", "#f5f6fb": "#f2f6fa", "#cfd8ff": "#bfe0ff", "#cdd9ff": "#c2e1ff",
+        "#3152ae": "#1f74c2", "#2a3d78": "#1d5a94", "#243467": "#194a7a", "#26355f": "#173c5f",
+        "#4d68f7": "#3a9bf0", "#4f6ef7": "#3a9bf0", "#aeb8e2": "#a9cdee", "#9ca5c5": "#98b6d0",
+        "#7d90c7": "#6aa7dc", "#10182e": "#0e2238",
+    },
+}
+THEME_LABELS = {"cherry_blossom": "Cherry Blossom", "blue_sky": "Blue Sky"}
+DEFAULT_THEME = "cherry_blossom"
+_active_theme: dict[str, str] = THEMES[DEFAULT_THEME]
+
+
+def get_color_from_hex(value: str) -> list[float]:
+    return _kivy_color_from_hex(_active_theme.get(value.lower(), value))
+
+
+# KV rules resolve get_color_from_hex through this, so they get themed colors too.
+global_idmap["get_color_from_hex"] = get_color_from_hex
 
 
 class _VaultOperationCancelled(Exception):
@@ -261,7 +307,6 @@ class _VaultStreamHandler(BaseHTTPRequestHandler):
 
 KV = """
 #:import dp kivy.metrics.dp
-#:import get_color_from_hex kivy.utils.get_color_from_hex
 
 <RootView>:
     orientation: "vertical"
@@ -814,6 +859,9 @@ class DownloadAndroidApp(App):
         self._settings_file = Path(self.user_data_dir) / "settings_android.json"
         self._settings = self._load_settings()
         self._language_preference = str(self._settings.get("language", "auto"))
+        self._theme_preference = str(self._settings.get("theme", DEFAULT_THEME))
+        global _active_theme
+        _active_theme = THEMES.get(self._theme_preference, THEMES[DEFAULT_THEME])
         self._i18n = self._build_localizer()
         self._queue_entries: list[dict] = []
         self._item_counter = 0
@@ -863,6 +911,8 @@ class DownloadAndroidApp(App):
         self._vault_session_deadline = 0.0
         self._vault_active_previews = 0
         self._vault_was_open_before_pause = False
+        self._vault_paused_at = 0.0
+        self._vault_pause_remaining = 0
         self._vault_external_preview_active = False
         self._vault_external_preview_folder = ""
         self._vault_stream_server: ThreadingHTTPServer | None = None
@@ -921,6 +971,7 @@ class DownloadAndroidApp(App):
         self._request_android_permissions()
         if self._vault_enabled:
             self._recover_or_cleanup_vault_migration_state()
+            self._prime_vault_provider_class()
         self._cleanup_pending_vault_preview_uris()
         self._cleanup_stale_vault_preview_media()
         self._cleanup_private_vault_preview_cache()
@@ -941,11 +992,23 @@ class DownloadAndroidApp(App):
     def on_pause(self) -> bool:
         self._save_vault_scroll_position()
         self._vault_was_open_before_pause = self._active_vault_popup is not None
+        # Kivy's clock stops while paused and time.monotonic() stops in deep
+        # sleep, so the session deadline can't see time away: measure it on
+        # the wall clock instead.
+        self._vault_paused_at = time.time()
+        self._vault_pause_remaining = self._vault_session_remaining()
         return True
 
     def on_resume(self) -> bool:
+        away_seconds = time.time() - max(self._vault_paused_at, self._vault_provider_last_activity())
         if self._vault_external_preview_active:
             folder = self._vault_external_preview_folder
+            if away_seconds > VAULT_STREAM_TOKEN_TTL_SECONDS and not self._vault_provider_streaming():
+                # Back after a long time away (player idle): don't reopen the
+                # vault without the password.
+                self._lock_vault()
+                self._vault_was_open_before_pause = False
+                return True
             self._vault_external_preview_active = False
             self._vault_external_preview_folder = ""
             self._cleanup_pending_vault_preview_uris()
@@ -959,7 +1022,7 @@ class DownloadAndroidApp(App):
             return True
         self._cleanup_pending_vault_preview_uris()
         if self._vault_was_open_before_pause:
-            if self._vault_session_held_open() or self._vault_session_remaining() > 0:
+            if self._vault_session_held_open() or away_seconds < self._vault_pause_remaining:
                 self._extend_vault_session()
                 self._refresh_vault_session_label()
             else:
@@ -1178,6 +1241,32 @@ class DownloadAndroidApp(App):
             button.bind(on_release=lambda *_args, pref=preference: self._set_language_preference(pref, popup=popup))
             body.add_widget(button)
 
+        theme_title = Label(
+            text=self._tr("settings_theme_title"),
+            size_hint_y=None,
+            height=dp(22),
+            bold=True,
+            color=dark_text,
+            halign="left",
+            valign="middle",
+        )
+        theme_title.bind(size=lambda instance, value: setattr(instance, "text_size", value))
+        body.add_widget(theme_title)
+        for theme_key, theme_label in THEME_LABELS.items():
+            # ponytail: swatch shows the theme's own colors, not the active ones
+            swatch = THEMES[theme_key]
+            button = Button(
+                text=theme_label,
+                size_hint_y=None,
+                height=dp(44),
+                bold=self._theme_preference == theme_key,
+                background_normal="",
+                background_color=_kivy_color_from_hex(swatch["#cfd8ff" if self._theme_preference == theme_key else "#eef2ff"]),
+                color=_kivy_color_from_hex(swatch["#1f2b54"]),
+            )
+            button.bind(on_release=lambda *_args, key=theme_key: self._set_theme_preference(key, popup=popup))
+            body.add_widget(button)
+
         about_title = Button(
             text=self._tr("settings_about_title"),
             size_hint_y=None,
@@ -1327,6 +1416,19 @@ class DownloadAndroidApp(App):
         if popup is not None:
             popup.dismiss()
 
+    def _set_theme_preference(self, theme_key: str, *, popup: Popup | None = None) -> None:
+        # ponytail: applied on next launch; KV colors are baked at build time, live swap needs a root rebuild
+        self._theme_preference = theme_key
+        self._settings["theme"] = theme_key
+        self._save_settings()
+        self._set_status(
+            self._tr("theme_saved", theme=THEME_LABELS[theme_key]),
+            stage_key="status_stage_ready",
+            hint=self._tr("status_hint_ready"),
+        )
+        if popup is not None:
+            popup.dismiss()
+
     def _on_url_text_changed(self, _instance: object, text: str) -> None:
         if self._vault_enabled and self._consume_vault_trigger(text):
             return
@@ -1387,10 +1489,7 @@ class DownloadAndroidApp(App):
                 values = [str(intent.getDataString() or "")]
 
             for value in values:
-                match = re.search(r"https?://\S+", value)
-                if not match:
-                    continue
-                candidate = match.group(0).rstrip(")")
+                candidate = extract_url(value)
                 if is_valid_url(candidate):
                     return candidate
         except Exception:
@@ -1398,35 +1497,46 @@ class DownloadAndroidApp(App):
         return ""
 
     def add_to_queue(self) -> None:
-        url = self._root.ids.url_input.text.strip()
-        if self._vault_enabled and self._consume_vault_trigger(url):
+        text = self._root.ids.url_input.text.strip()
+        if self._vault_enabled and self._consume_vault_trigger(text):
             return
-        if not url:
+        if not text:
             self._show_popup(self._tr("input_required_title"), self._tr("input_required_message"))
             return
-        if not is_valid_url(url):
+
+        # Copied share text wraps the link in a caption/hashtags, and users also
+        # paste several links at once (separated by spaces): queue every valid one.
+        added = 0
+        last_platform = ""
+        for url in extract_urls(text):
+            if not is_valid_url(url):
+                continue
+            try:
+                cleaned = normalize_url(url)
+            except ValueError as exc:
+                self._show_popup(self._tr("unsupported_link_title"), self._friendly_error_message(exc))
+                continue
+            platform = guess_platform(cleaned)
+            entry = {
+                "id": f"item_{self._item_counter}",
+                "url": cleaned,
+                "title": "",
+                "platform": platform,
+                "status": "Pending",
+            }
+            self._item_counter += 1
+            self._queue_entries.append(entry)
+            last_platform = platform
+            added += 1
+
+        if not added:
             self._show_popup(self._tr("invalid_url_title"), self._tr("invalid_url_message"))
             return
 
-        try:
-            cleaned = normalize_url(url)
-        except ValueError as exc:
-            self._show_popup(self._tr("unsupported_link_title"), self._friendly_error_message(exc))
-            return
-
-        entry = {
-            "id": f"item_{self._item_counter}",
-            "url": cleaned,
-            "title": "",
-            "platform": guess_platform(cleaned),
-            "status": "Pending",
-        }
-        self._item_counter += 1
-        self._queue_entries.append(entry)
         self._root.ids.url_input.text = ""
         self._refresh_queue_text()
         self._set_status(
-            self._tr("queued_platform", platform=entry["platform"]),
+            self._tr("queued_platform", platform=last_platform),
             stage_key="status_stage_queue",
             hint=self._tr("status_hint_queue"),
         )
@@ -1462,6 +1572,10 @@ class DownloadAndroidApp(App):
         self.start_queue()
 
     def start_queue(self) -> None:
+        # Pressing download again retries failures (network blips, rate limits).
+        for entry in self._queue_entries:
+            if entry["status"] == "Failed":
+                entry["status"] = "Pending"
         pending = [entry for entry in self._queue_entries if entry["status"] == "Pending"]
         if not pending:
             self._show_popup(self._tr("no_pending_items_title"), self._tr("no_pending_items_message"))
@@ -1527,9 +1641,21 @@ class DownloadAndroidApp(App):
                         break
                     except Exception as exc:  # noqa: BLE001
                         last_error = exc
+                        print(f"[DOWNLOAD] attempt {attempt_index} ({final_selected_format}) failed: {exc}")
+                        if not should_try_next_attempt(exc):
+                            break
 
                 if info is None and last_error is not None:
-                    raise last_error
+                    info = download_from_page(entry["url"], options)
+                    if info is None and is_file_locker(entry["url"]):
+                        # No Playwright on Android: the phone's browser does the host's free download.
+                        Clock.schedule_once(
+                            lambda _dt, url=entry["url"]: self._open_external_url(url, urlparse(url).netloc)
+                        )
+                        self._schedule_entry_update(entry["id"], status="In browser")
+                        continue
+                    if info is None:
+                        raise last_error
             except Exception as exc:  # noqa: BLE001
                 self._schedule_entry_update(entry["id"], status="Failed")
                 friendly_message = self._friendly_error_message(exc)
@@ -1554,7 +1680,8 @@ class DownloadAndroidApp(App):
                     final_size = format_size(info.get("filesize"))
                     primary_item = published_items[0]
                     final_path = Path(str(primary_item.get("path", "")))
-                    final_name = final_path.stem
+                    # Drop the " [id]" suffix the outtmpl adds to keep names unique.
+                    final_name = re.sub(r" \[[^\]]+\]$", "", final_path.stem)
                     final_ext = final_path.suffix.lstrip(".")
                     try:
                         final_size = format_size(final_path.stat().st_size)
@@ -1780,7 +1907,7 @@ class DownloadAndroidApp(App):
     def _vault_session_text(self) -> str:
         if self._vault_import_active:
             return self._tr("vault_session_importing")
-        if self._vault_active_previews > 0:
+        if self._vault_active_previews > 0 or self._vault_provider_streaming():
             return self._tr("vault_session_previewing")
         return self._tr("vault_session_timer", seconds=self._vault_session_remaining())
 
@@ -1813,8 +1940,59 @@ class DownloadAndroidApp(App):
 
     def _vault_session_held_open(self) -> bool:
         # The auto-lock timer is suspended while the user is actively using the
-        # vault: importing, or viewing an in-app preview (image/audio/video).
-        return self._vault_import_active or self._vault_active_previews > 0
+        # vault: importing, viewing an in-app preview, or an external player
+        # still holding a native provider stream open (the provider knows;
+        # the old external-preview flag only guessed).
+        return (
+            self._vault_import_active
+            or self._vault_active_previews > 0
+            or self._vault_provider_streaming()
+        )
+
+    @staticmethod
+    def _prime_vault_provider_class() -> None:
+        # pyjnius on a worker thread resolves classes with the system class
+        # loader, which can't see app classes (ClassNotFoundException in the
+        # thumbnail worker). Resolving once on the main thread caches the class
+        # by name, so later autoclass() calls from any thread hit the cache.
+        try:
+            from jnius import autoclass
+
+            autoclass("org.narumero.downloadvisualalt.vault.VaultContentProvider")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[VAULT] native provider class unavailable: {exc}")
+
+    def _vault_provider_streaming(self) -> bool:
+        # An open descriptor alone isn't use: a player paused in the background
+        # holds it forever and would keep the vault unlocked. Count it only
+        # while reads are recent (same window as the provider's idle TTL).
+        try:
+            from jnius import autoclass
+
+            provider = autoclass("org.narumero.downloadvisualalt.vault.VaultContentProvider")
+            if int(provider.activeStreams()) <= 0:
+                return False
+        except Exception:
+            return False
+        return time.time() - self._vault_provider_last_activity() < VAULT_STREAM_TOKEN_TTL_SECONDS
+
+    @staticmethod
+    def _vault_provider_last_activity() -> float:
+        # Wall-clock seconds of the last provider open/read/release, 0 if none.
+        try:
+            from jnius import autoclass
+
+            return int(autoclass("org.narumero.downloadvisualalt.vault.VaultContentProvider").lastActivityMs()) / 1000
+        except Exception:
+            return 0.0
+
+    def _revoke_all_vault_provider_streams(self) -> None:
+        try:
+            from jnius import autoclass
+
+            autoclass("org.narumero.downloadvisualalt.vault.VaultContentProvider").revokeAll()
+        except Exception:
+            pass
 
     def _register_vault_preview_popup(self, popup: Popup) -> None:
         """Keep the vault unlocked while an in-app preview popup is open.
@@ -1853,6 +2031,7 @@ class DownloadAndroidApp(App):
         self._vault_external_preview_active = False
         self._vault_external_preview_folder = ""
         self._prune_vault_stream_tokens(force=True)
+        self._revoke_all_vault_provider_streams()
         self._vault_delete_taps.clear()
         self._vault_active_previews = 0
         self._vault_selection_mode = False
@@ -4861,7 +5040,9 @@ class DownloadAndroidApp(App):
             intent.setDataAndType(Uri.parse(uri_value), mime_type)
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            self._pending_vault_preview_uris.add(uri_value)
+            # Not added to _pending_vault_preview_uris: those are deleted on
+            # resume, and players reopen the URI on seek. Provider entries
+            # expire on idle TTL or are revoked when the vault locks.
             self._vault_external_preview_active = True
             self._vault_external_preview_folder = self._active_vault_folder
             if popup is not None:
@@ -5105,6 +5286,11 @@ class DownloadAndroidApp(App):
         self._cleanup_vault_preview_directories()
 
     def _cleanup_stale_vault_preview_media(self) -> None:
+        # 4 collections x 8 paths = 32 MediaProvider binder calls (~2s on the
+        # Pixel): run them off the UI thread so closing the vault doesn't freeze.
+        threading.Thread(target=self._cleanup_stale_vault_preview_media_sync, daemon=True).start()
+
+    def _cleanup_stale_vault_preview_media_sync(self) -> None:
         self._cleanup_vault_preview_directories()
 
         try:
@@ -6127,6 +6313,12 @@ class DownloadAndroidApp(App):
                 add_candidate(item.get("_filename"))
         add_candidate(info.get("filepath"))
         add_candidate(info.get("_filename"))
+        # Instagram carousels and multi-video Facebook posts come back as a
+        # playlist: the downloaded files live on each entry, not the top level.
+        for entry in info.get("entries") or []:
+            if isinstance(entry, dict):
+                for path in DownloadAndroidApp._collect_downloaded_files(entry):
+                    add_candidate(path)
         return candidates
 
     def _publish_file_to_public_downloads(self, source_path: Path, *, selected_format: str) -> dict:
@@ -6227,6 +6419,9 @@ class DownloadAndroidApp(App):
             return self._tr("error_need_public_post")
         if "private" in message or "login" in message or "sign in" in message:
             return self._tr("error_private_or_login")
+        # Server hangs up at a fixed byte count (e.g. filestore "response_limit"); retrying never helps.
+        if "more expected" in message or "incompleteread" in message:
+            return self._tr("error_server_truncated")
         if "timed out" in message or "connection" in message or "proxy" in message or "network" in message:
             return self._tr("error_connection")
         if "unable to extract" in message or "extractor" in message:
@@ -6235,7 +6430,10 @@ class DownloadAndroidApp(App):
             return self._tr("error_rate_limited")
         if "not found" in message or "404" in message or "unavailable" in message:
             return self._tr("error_not_found")
-        return self._tr("error_download_generic")
+        # Show yt-dlp's own reason too, or "sometimes it fails" has no clue.
+        reason = re.sub(r"\x1b\[[0-9;]*m|^error:\s*", "", str(exc).strip(), flags=re.I).split(";", 1)[0]
+        generic = self._tr("error_download_generic")
+        return f"{generic}\n\n{reason[:160]}" if reason else generic
 
     def open_latest_file(self) -> None:
         item = self._latest_history_item()

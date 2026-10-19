@@ -93,25 +93,18 @@ for source_name, relative_path in [
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
 
+# Every module ships twice: flat (main.py imports it bare) and under src/.
+# One list, so a new module can't land in one copy and be missing from the other.
+src_modules = (
+    "build_variant", "app", "android_app", "download_core", "direct_download",
+    "host_resolvers", "browser_sniff", "i18n", "vault_index", "vault_crypto",
+    "vault_streaming", "ytdlp_updater",
+)
 for source_path, output_path in [
     (repo / "main.py", private_tree / "main.pyc"),
-    (repo / "src" / "build_variant.py", private_tree / "build_variant.pyc"),
-    (repo / "src" / "app.py", private_tree / "app.pyc"),
-    (repo / "src" / "android_app.py", private_tree / "android_app.pyc"),
-    (repo / "src" / "download_core.py", private_tree / "download_core.pyc"),
-    (repo / "src" / "i18n.py", private_tree / "i18n.pyc"),
-    (repo / "src" / "vault_index.py", private_tree / "vault_index.pyc"),
-    (repo / "src" / "vault_crypto.py", private_tree / "vault_crypto.pyc"),
-    (repo / "src" / "vault_streaming.py", private_tree / "vault_streaming.pyc"),
     (repo / "src" / "__init__.py", private_tree / "src" / "__init__.pyc"),
-    (repo / "src" / "build_variant.py", private_tree / "src" / "build_variant.pyc"),
-    (repo / "src" / "app.py", private_tree / "src" / "app.pyc"),
-    (repo / "src" / "android_app.py", private_tree / "src" / "android_app.pyc"),
-    (repo / "src" / "download_core.py", private_tree / "src" / "download_core.pyc"),
-    (repo / "src" / "i18n.py", private_tree / "src" / "i18n.pyc"),
-    (repo / "src" / "vault_index.py", private_tree / "src" / "vault_index.pyc"),
-    (repo / "src" / "vault_crypto.py", private_tree / "src" / "vault_crypto.pyc"),
-    (repo / "src" / "vault_streaming.py", private_tree / "src" / "vault_streaming.pyc"),
+    *[(repo / "src" / f"{name}.py", private_tree / f"{name}.pyc") for name in src_modules],
+    *[(repo / "src" / f"{name}.py", private_tree / "src" / f"{name}.pyc") for name in src_modules],
 ]:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     py_compile.compile(str(source_path), cfile=str(output_path), doraise=True)

@@ -5,7 +5,7 @@ package.domain = org.narumero
 
 source.dir = .
 source.include_exts = py,kv,json,bin,png,jpg,jpeg,version
-source.exclude_dirs = __pycache__,downloads,.git,.venv,tests
+source.exclude_dirs = __pycache__,downloads,.git,.venv,tests,leech_profile,vendor
 source.exclude_patterns = *.apk,*.diff,*.pid,*.pyc,history.json,src/history.json,src/sess.txt
 
 version = 0.1.1
